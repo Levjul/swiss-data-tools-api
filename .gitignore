@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 .env
 .vercel/
+.vercel_token
+deploy_vercel.ps1
+
+.vercel
