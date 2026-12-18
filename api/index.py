@@ -844,6 +844,41 @@ def _swiss_building_energy_sync(address: str = "", egid: str = "", include_roof_
     gwaerzw1 = g.get("gwaerzw1")
     fossil_heating = genh1 in (7520, 7530)
 
+    # Real-world Swiss HLK / building engineering advisory (urban derating, heritage & alternatives)
+    zip_int = int(g.get("dplz4") or 0)
+    build_year = g.get("gbauj")
+    dense_core_zips = {8001, 8002, 8004, 8005, 3011, 4001, 4051, 1204, 1201, 6004, 9000}
+    in_urban_core = zip_int in dense_core_zips
+    likely_heritage_review = in_urban_core or (isinstance(build_year, int) and build_year <= 1950)
+    pv_conservative_min = round(total_pv_kwh_year / 1.4, 1) if total_pv_kwh_year else 0.0
+    pv_conservative_max = round(total_pv_kwh_year / 1.2, 1) if total_pv_kwh_year else 0.0
+
+    eng_notes: list[str] = []
+    alt_tech: list[str] = []
+    if likely_heritage_review:
+        eng_notes.append(
+            "Historic/core-zone architectural constraints likely (Ortsbildschutz / Denkmalpflege): "
+            "standard rack-mounted PV often requires municipal permit or building-integrated solar tiles (BIPV)."
+        )
+        alt_tech.append("Building-Integrated PV (BIPV / Indach-Solarziegel) or solar facade")
+    if in_urban_core:
+        eng_notes.append(
+            "Dense city-center environment: apply 1.2x-1.4x engineering safety/soiling derating factor "
+            "(lower atmospheric transparency & urban particulate buildup) and plan periodic or automated PV cleaning."
+        )
+    if fossil_heating:
+        if (heating_demand_kwh or 0) >= 100000 or in_urban_core:
+            alt_tech.extend([
+                "District heating connection (Fernwaerme / Energieverbund)",
+                "Water-source / geothermal heat pump (Seewasser- / Erdsonden-Waermepumpe)",
+                "Exhaust-air / HVAC heat recovery (Waermerueckgewinnung)",
+            ])
+        else:
+            alt_tech.extend([
+                "Air-to-water or geothermal heat pump (Waermepumpe)",
+                "Hybrid PV + heat-pump thermal storage",
+            ])
+
     out = {
         "source": "Swiss Federal GeoAdmin API (BFS GWR + BFE Sonnendach.ch)",
         "query": {"address": addr_clean, "egid": egid_clean},
@@ -891,6 +926,14 @@ def _swiss_building_energy_sync(address: str = "", egid: str = "", include_roof_
             "pv_summer_kwh": round(total_pv_summer_kwh, 1),
             "estimated_pv_revenue_chf_year": round(total_pv_revenue_chf, 2),
             "total_solar_thermal_kwh_year": round(total_thermal_kwh_year, 1),
+        },
+        "engineering_advisory": {
+            "urban_core_zone": in_urban_core,
+            "municipal_heritage_review_likely": likely_heritage_review,
+            "recommended_safety_derating_factor": "1.2x-1.4x" if in_urban_core else "1.1x-1.2x",
+            "conservative_pv_yield_kwh_year_range": [pv_conservative_min, pv_conservative_max],
+            "notes": eng_notes,
+            "alternative_technologies": alt_tech,
         },
     }
     if include_roof_segments:
