@@ -13,7 +13,7 @@ Production-ready, zero-proxy **FastAPI** serverless microservice + standalone **
 | 3 | **TED Europa Public Tenders v3** | `GET /v1/ted-europa/tenders` | [RapidAPI](https://rapidapi.com/Go-qo1olrMmw/api/ted-europa-public-procurement-eu-tenders) | [Apify](https://apify.com/swiss_data_tools/ted-europa-public-procurement-scraper) |
 | 4 | **openFDA Recalls Monitor** | `GET /v1/openfda/recalls` | [RapidAPI](https://rapidapi.com/Go-qo1olrMmw/api/openfda-drug-medical-device-food-recalls-monitor) | [Apify](https://apify.com/swiss_data_tools/openfda-recalls-enforcement-monitor) |
 | 5 | **EU Funding & Horizon Grants** | `GET /v1/eu-grants/search` | [RapidAPI](https://rapidapi.com/Go-qo1olrMmw/api/eu-horizon-funding-grants-discovery-api) | [Apify](https://apify.com/swiss_data_tools/eu-funding-horizon-grants-scraper) |
-| 6 | **Swiss Building Energy, Heating & Solar (GWR + Sonnendach.ch)** | `GET /v1/swiss-building-energy/lookup` | RapidAPI *(launching)* | — |
+| 6 | **Swiss Building Energy, Heating & Solar (GWR + Sonnendach.ch)** | `GET /v1/swiss-building-energy/lookup` | [RapidAPI](https://rapidapi.com/Go-qo1olrMmw/api/swiss-building-energy-heating-solar-intelligence-api) | — |
 
 ## Quick MCP Setup (Claude Desktop / Cursor / Windsurf / Antigravity)
 
