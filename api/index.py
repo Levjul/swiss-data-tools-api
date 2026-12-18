@@ -25,9 +25,10 @@ app = FastAPI(
         "2) GDPR / DSGVO / Swiss revDSG & Google Fonts Website Security Auditor, "
         "3) TED Europa Public Procurement & EU Tenders v3, "
         "4) openFDA Drug / Device / Food Recalls Monitor, "
-        "5) EU Funding & Horizon Europe Grants (SEDIA)."
+        "5) EU Funding & Horizon Europe Grants (SEDIA), "
+        "6) Swiss Building Energy, Heating & Solar Intelligence (BFS GWR + BFE Sonnendach.ch)."
     ),
-    version="1.0.0",
+    version="1.1.0",
 )
 
 
@@ -671,11 +672,247 @@ async def eu_grants_search(
 
 
 # ---------------------------------------------------------------------------
+# 6. SWISS BUILDING ENERGY, HEATING & SOLAR INTELLIGENCE (BFS GWR + SONNENDACH)
+# ---------------------------------------------------------------------------
+GWR_HEATING_GEN = {
+    7400: "No heating (Kein Waermeerzeuger)",
+    7410: "Heat pump — single building (Waermepumpe)",
+    7411: "Heat pump — multiple buildings (Waermepumpe)",
+    7420: "Solar thermal — single building (Thermische Solaranlage)",
+    7421: "Solar thermal — multiple buildings",
+    7430: "Boiler generic — single building (Heizkessel)",
+    7431: "Boiler generic — multiple buildings",
+    7432: "Boiler non-condensing — single building",
+    7433: "Boiler non-condensing — multiple buildings",
+    7434: "Boiler condensing — single building",
+    7435: "Boiler condensing — multiple buildings",
+    7436: "Stove / room heater (Ofen)",
+    7440: "CHP plant — single building (WKK)",
+    7441: "CHP plant — multiple buildings",
+    7450: "Electric storage heater (Elektrospeicher)",
+    7451: "Electric direct heater (Elektro-Direktheizung)",
+    7452: "Electric boiler",
+    7460: "Heat exchanger district heating — single building (Fernwaerme)",
+    7461: "Heat exchanger district heating — multiple buildings",
+    7499: "Other heating generator",
+}
+GWR_HOTWATER_GEN = {
+    7600: "No hot water generator",
+    7610: "Heat pump — single building (Waermepumpe)",
+    7620: "Solar thermal — single building (Thermische Solaranlage)",
+    7630: "Boiler generic — single building (Heizkessel)",
+    7632: "Boiler non-condensing",
+    7634: "Boiler condensing",
+    7640: "CHP plant (WKK)",
+    7650: "Central electric boiler (Elektroboiler)",
+    7651: "Small electric boiler (Kleinboiler)",
+    7660: "District heating (Fernwaerme)",
+    7699: "Other hot water generator",
+}
+GWR_ENERGY_SOURCE = {
+    7500: "None",
+    7501: "Ambient air (Luft)",
+    7510: "Geothermal generic (Erdwaerme)",
+    7511: "Geothermal probe (Erdwaermesonde)",
+    7512: "Geothermal register (Erdregister)",
+    7513: "Water / groundwater / lake (Wasser)",
+    7520: "Natural gas (Gas)",
+    7530: "Heating oil (Heizoel)",
+    7540: "Wood generic (Holz)",
+    7541: "Wood logs (Stueckholz)",
+    7542: "Wood pellets (Pellets)",
+    7543: "Wood chips (Schnitzel)",
+    7550: "Waste heat (Abwaerme)",
+    7560: "Electricity (Elektrizitaet)",
+    7570: "Solar thermal (Sonne thermisch)",
+    7580: "District heating generic (Fernwaerme)",
+    7581: "District heating high temp",
+    7582: "District heating low temp",
+    7598: "Undefined",
+    7599: "Other energy source",
+}
+GWR_CATEGORY = {
+    1010: "Provisional shelter",
+    1020: "Residential building exclusively",
+    1030: "Residential with secondary use",
+    1040: "Partially residential building",
+    1060: "Non-residential / commercial building",
+    1080: "Special building",
+}
+GWR_STATUS = {
+    1001: "Projected",
+    1002: "Approved",
+    1003: "Under construction",
+    1004: "Existing",
+    1005: "Not usable",
+    1007: "Demolished",
+    1008: "Not realized",
+}
+GEO_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; SwissDataToolsAPI/1.1)", "Accept": "application/json"}
+
+
+def _geo_get(url: str, timeout: int = 15) -> dict:
+    return json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=GEO_HEADERS), timeout=timeout).read())
+
+
+def _swiss_building_energy_sync(address: str = "", egid: str = "", include_roof_segments: bool = False) -> dict:
+    addr_clean = (address or "").strip()
+    egid_clean = re.sub(r"[^0-9]", "", (egid or "").strip())
+    matched_label = ""
+    lat, lon, lv95_e, lv95_n = None, None, None, None
+
+    if not egid_clean:
+        if len(addr_clean) < 3:
+            raise HTTPException(status_code=400, detail="Provide either 'address' (min 3 chars) or numeric 'egid'.")
+        s_url = "https://api3.geo.admin.ch/rest/services/api/SearchServer?" + urllib.parse.urlencode({
+            "lang": "de", "searchText": addr_clean, "type": "locations", "origins": "address", "sr": "2056", "limit": "3"
+        })
+        s_resp = _geo_get(s_url)
+        results = s_resp.get("results") or []
+        if not results:
+            raise HTTPException(status_code=404, detail=f"No Swiss address match found for '{addr_clean}'.")
+        a = results[0].get("attrs") or {}
+        fid = str(a.get("featureId") or "")
+        egid_clean = fid.split("_")[0] if fid else ""
+        matched_label = re.sub(r"<[^>]+>", "", str(a.get("label") or "")).strip()
+        lat, lon = a.get("lat"), a.get("lon")
+        lv95_e, lv95_n = a.get("y"), a.get("x")
+        if not egid_clean:
+            raise HTTPException(status_code=404, detail=f"Address matched ('{matched_label}') but no GWR EGID returned.")
+
+    g_url = "https://api3.geo.admin.ch/rest/services/ech/MapServer/find?" + urllib.parse.urlencode({
+        "layer": "ch.bfs.gebaeude_wohnungs_register", "searchField": "egid", "searchText": egid_clean, "returnGeometry": "false"
+    })
+    g_resp = _geo_get(g_url)
+    g_list = g_resp.get("results") or []
+    g = (g_list[0].get("attributes") or {}) if g_list else {}
+
+    sol_url = "https://api3.geo.admin.ch/rest/services/api/MapServer/find?" + urllib.parse.urlencode({
+        "layer": "ch.bfe.solarenergie-eignung-daecher", "searchField": "gwr_egid", "searchText": egid_clean, "contains": "false", "returnGeometry": "false"
+    })
+    sol_list = (_geo_get(sol_url)).get("results") or []
+
+    total_roof_area_m2 = 0.0
+    total_pv_kwh_year = 0.0
+    total_pv_winter_kwh = 0.0
+    total_pv_summer_kwh = 0.0
+    total_pv_revenue_chf = 0.0
+    total_thermal_kwh_year = 0.0
+    best_class = 0
+    best_class_en = ""
+    heating_demand_kwh = None
+    hotwater_demand_kwh = None
+    segments = []
+
+    for item in sol_list:
+        sa = item.get("attributes") or {}
+        area = float(sa.get("flaeche") or 0)
+        pv = float(sa.get("stromertrag") or 0)
+        pv_w = float(sa.get("stromertrag_winterhalbjahr") or 0)
+        pv_s = float(sa.get("stromertrag_sommerhalbjahr") or 0)
+        fin = float(sa.get("finanzertrag") or 0)
+        thm = float(sa.get("waermeertrag") or 0)
+        cls = int(sa.get("klasse") or 0)
+        total_roof_area_m2 += area
+        total_pv_kwh_year += pv
+        total_pv_winter_kwh += pv_w
+        total_pv_summer_kwh += pv_s
+        total_pv_revenue_chf += fin
+        total_thermal_kwh_year += thm
+        if cls > best_class:
+            best_class = cls
+            parts = str(sa.get("klasse_text") or "").split("##")
+            best_class_en = parts[3] if len(parts) >= 4 else (parts[0] if parts else "")
+        if heating_demand_kwh is None and sa.get("bedarf_heizung") is not None:
+            heating_demand_kwh = int(sa["bedarf_heizung"])
+        if hotwater_demand_kwh is None and sa.get("bedarf_warmwasser") is not None:
+            hotwater_demand_kwh = int(sa["bedarf_warmwasser"])
+        if include_roof_segments:
+            segments.append({
+                "df_nummer": sa.get("df_nummer"),
+                "area_m2": round(area, 2),
+                "suitability_class": cls,
+                "pv_kwh_year": round(pv, 1),
+                "revenue_chf_year": round(fin, 2),
+                "azimuth_deg": sa.get("ausrichtung"),
+                "tilt_deg": sa.get("neigung"),
+            })
+
+    genh1 = g.get("genh1")
+    gwaerzh1 = g.get("gwaerzh1")
+    genw1 = g.get("genw1")
+    gwaerzw1 = g.get("gwaerzw1")
+    fossil_heating = genh1 in (7520, 7530)
+
+    out = {
+        "source": "Swiss Federal GeoAdmin API (BFS GWR + BFE Sonnendach.ch)",
+        "query": {"address": addr_clean, "egid": egid_clean},
+        "matched_address": matched_label or f"{g.get('strname_deinr') or ''}, {g.get('dplz4') or ''} {g.get('dplzname') or ''}".strip(", "),
+        "building": {
+            "egid": str(g.get("egid") or egid_clean),
+            "egrid": g.get("egrid") or "",
+            "canton": g.get("gdekt") or "",
+            "municipality": g.get("ggdename") or "",
+            "zip": g.get("dplz4"),
+            "status_code": g.get("gstat"),
+            "status_label": GWR_STATUS.get(g.get("gstat"), ""),
+            "category_code": g.get("gkat"),
+            "category_label": GWR_CATEGORY.get(g.get("gkat"), ""),
+            "construction_year": g.get("gbauj"),
+            "floors": g.get("gastw"),
+            "footprint_area_m2": g.get("garea"),
+            "energy_reference_area_m2": g.get("gebf"),
+            "volume_m3": g.get("gvol"),
+            "dwellings_count": g.get("ganzwhg"),
+            "gwr_export_date": g.get("gexpdat") or "",
+            "coordinates": {"lat": lat, "lon": lon, "lv95_e": lv95_e or g.get("gkode"), "lv95_n": lv95_n or g.get("gkodn")},
+        },
+        "hvac_heating": {
+            "primary_generator_code": gwaerzh1,
+            "primary_generator_label": GWR_HEATING_GEN.get(gwaerzh1, ""),
+            "primary_energy_code": genh1,
+            "primary_energy_label": GWR_ENERGY_SOURCE.get(genh1, ""),
+            "heating_updated_date": g.get("gwaerdath1") or "",
+            "hot_water_generator_code": gwaerzw1,
+            "hot_water_generator_label": GWR_HOTWATER_GEN.get(gwaerzw1, ""),
+            "hot_water_energy_code": genw1,
+            "hot_water_energy_label": GWR_ENERGY_SOURCE.get(genw1, ""),
+            "estimated_heating_demand_kwh_year": heating_demand_kwh,
+            "estimated_hot_water_demand_kwh_year": hotwater_demand_kwh,
+            "fossil_heating_retrofit_candidate": fossil_heating,
+        },
+        "solar_potential": {
+            "roof_segments_count": len(sol_list),
+            "total_roof_area_m2": round(total_roof_area_m2, 2),
+            "best_suitability_class": best_class,
+            "best_suitability_label": best_class_en,
+            "total_pv_yield_kwh_year": round(total_pv_kwh_year, 1),
+            "pv_winter_kwh": round(total_pv_winter_kwh, 1),
+            "pv_summer_kwh": round(total_pv_summer_kwh, 1),
+            "estimated_pv_revenue_chf_year": round(total_pv_revenue_chf, 2),
+            "total_solar_thermal_kwh_year": round(total_thermal_kwh_year, 1),
+        },
+    }
+    if include_roof_segments:
+        out["solar_potential"]["roof_segments"] = segments
+    return out
+
+
+@app.get("/v1/swiss-building-energy/lookup", dependencies=[Depends(verify_rapidapi_secret)], tags=["Swiss Building Energy & Solar"])
+async def swiss_building_energy_lookup(
+    address: str = Query("", description="Swiss street address (e.g. 'Bahnhofstrasse 1, 8001 Zuerich')"),
+    egid: str = Query("", description="Optional Swiss Federal Building ID (EGID, e.g. '2372863')"),
+    include_roof_segments: bool = Query(False, description="Include individual Sonnendach.ch roof facet array"),
+):
+    return await asyncio.to_thread(_swiss_building_energy_sync, address, egid, include_roof_segments)
+
+
+# ---------------------------------------------------------------------------
 # PUBLIC LANDING & HEALTH
 # ---------------------------------------------------------------------------
 @app.get("/health", tags=["System"])
 async def health():
-    return {"status": "ok", "service": "swiss-data-tools-api", "engines": 5}
+    return {"status": "ok", "service": "swiss-data-tools-api", "engines": 6}
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -697,5 +934,6 @@ a{color:#2563eb;text-decoration:none} a:hover{text-decoration:underline}
 <div class="card"><strong>3. TED Europa Public Procurement v3:</strong> <code>GET /v1/ted-europa/tenders?countries=CHE,DEU&amp;q=software</code></div>
 <div class="card"><strong>4. openFDA Recalls Enforcement Monitor:</strong> <code>GET /v1/openfda/recalls?category=drug&amp;classification=Class%20I</code></div>
 <div class="card"><strong>5. EU Funding &amp; Horizon Europe Grants:</strong> <code>GET /v1/eu-grants/search?q=AI&amp;status=open</code></div>
+<div class="card"><strong>6. Swiss Building Energy, Heating &amp; Solar (BFS GWR + Sonnendach):</strong> <code>GET /v1/swiss-building-energy/lookup?address=Bahnhofstrasse%201,%208001%20Zuerich</code></div>
 <p style="font-size:.9rem;color:#64748b">Custom integrations &amp; DACH automation: <a href="mailto:gogoswwiss@gmail.com">gogoswwiss@gmail.com</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
 </body></html>"""

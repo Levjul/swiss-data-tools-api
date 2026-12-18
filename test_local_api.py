@@ -20,6 +20,7 @@ tests = [
     ("ted", "/v1/ted-europa/tenders?countries=CHE,DEU&days=14&limit=2"),
     ("openfda", "/v1/openfda/recalls?category=drug&days=90&limit=2"),
     ("eu_grants", "/v1/eu-grants/search?q=AI&status=open&limit=2"),
+    ("building", "/v1/swiss-building-energy/lookup?address=Bahnhofstrasse+1,+8001+Zuerich"),
 ]
 
 all_ok = True
