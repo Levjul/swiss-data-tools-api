@@ -29,7 +29,7 @@ app = FastAPI(
         "5) EU Funding & Horizon Europe Grants (SEDIA), "
         "6) Swiss Building Energy, Heating & Solar Intelligence (BFS GWR + BFE Sonnendach.ch)."
     ),
-    version="1.1.0",
+    version="1.2.0",
 )
 
 app.add_middleware(
@@ -38,6 +38,16 @@ app.add_middleware(
     allow_methods=["GET", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    return response
 
 
 def verify_rapidapi_secret(
@@ -963,28 +973,205 @@ async def swiss_building_energy_lookup(
 # ---------------------------------------------------------------------------
 @app.get("/health", tags=["System"])
 async def health():
-    return {"status": "ok", "service": "swiss-data-tools-api", "engines": 6}
+    return {"status": "ok", "service": "swiss-data-tools-api", "version": "1.2.0", "engines": 6, "webmcp": "chrome-159-outputSchema"}
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def root():
     return """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Swiss Data Tools API Suite — Meilen, Switzerland</title>
+<title>Swiss Data Tools API Suite — Meilen, Switzerland (WebMCP Chrome 159+ Ready)</title>
 <style>
-body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:860px;margin:40px auto;padding:0 20px;color:#0f172a;line-height:1.6}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:880px;margin:40px auto;padding:0 20px;color:#0f172a;line-height:1.6}
 h1{font-size:1.9rem;margin-bottom:.25rem} .sub{color:#475569;margin-top:0}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.82rem;font-weight:600;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;margin-left:6px}
+.badge.wait{background:#eff6ff;color:#1e40af;border-color:#bfdbfe}
 .card{border:1px solid #e2e8f0;border-radius:12px;padding:16px 20px;margin:14px 0;background:#f8fafc}
 code{background:#e2e8f0;padding:2px 6px;border-radius:6px;font-size:.9em}
 a{color:#2563eb;text-decoration:none} a:hover{text-decoration:underline}
 </style></head><body>
-<h1>Swiss &amp; EU Public Data &amp; Compliance API Suite</h1>
-<p class="sub">Zero-proxy, real-time B2B data APIs engineered in Meilen, Switzerland &middot; <a href="/docs">Interactive OpenAPI Docs (/docs)</a> &middot; <a href="https://apify.com/swiss_data_tools">Apify Store</a></p>
+<h1>Swiss &amp; EU Public Data &amp; Compliance API Suite <span id="webmcpBadge" class="badge wait">WebMCP Chrome 159+ Spec Ready</span></h1>
+<p class="sub">Zero-proxy, real-time B2B data APIs engineered in Meilen, Switzerland &middot; <a href="/docs">Interactive OpenAPI Docs (/docs)</a> &middot; <a href="https://apify.com/swiss_data_tools">Apify Store</a> &middot; <a href="https://huggingface.co/spaces/levgogo/swiss-building-energy-demo">Live Building Energy Demo</a></p>
 <div class="card"><strong>1. Swiss Zefix + UID KYB Register:</strong> <code>GET /v1/swiss-zefix/search?q=Roche&amp;canton=BS</code></div>
 <div class="card"><strong>2. GDPR / DSGVO / revDSG &amp; Google Fonts Auditor:</strong> <code>GET /v1/gdpr-audit/scan?url=https://example.ch</code></div>
 <div class="card"><strong>3. TED Europa Public Procurement v3:</strong> <code>GET /v1/ted-europa/tenders?countries=CHE,DEU&amp;q=software</code></div>
 <div class="card"><strong>4. openFDA Recalls Enforcement Monitor:</strong> <code>GET /v1/openfda/recalls?category=drug&amp;classification=Class%20I</code></div>
 <div class="card"><strong>5. EU Funding &amp; Horizon Europe Grants:</strong> <code>GET /v1/eu-grants/search?q=AI&amp;status=open</code></div>
 <div class="card"><strong>6. Swiss Building Energy, Heating &amp; Solar (BFS GWR + Sonnendach):</strong> <code>GET /v1/swiss-building-energy/lookup?address=Bahnhofstrasse%201,%208001%20Zuerich</code></div>
-<p style="font-size:.9rem;color:#64748b">Custom integrations &amp; DACH automation: <a href="mailto:gogoswwiss@gmail.com">gogoswwiss@gmail.com</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
+<p style="font-size:.9rem;color:#64748b">Native <strong>WebMCP</strong> (<code>document.modelContext.registerTool</code> with <code>outputSchema</code>) + stdio MCP server (<a href="https://github.com/Levjul/swiss-data-tools-api">GitHub</a>) &middot; Custom CH-nDSG audits &amp; DACH automation: <a href="mailto:gogoswwiss@gmail.com">gogoswwiss@gmail.com</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
+<script>
+(async function initWebMCP() {
+  const badge = document.getElementById('webmcpBadge');
+  if (!('modelContext' in document) || typeof document.modelContext.registerTool !== 'function') {
+    return;
+  }
+  const tools = [
+    {
+      name: 'swiss_zefix_search',
+      title: 'Swiss Zefix Commercial Register & UID KYB',
+      description: 'Search official Swiss companies in the Federal Zefix commercial register with CHE-UID, legal form, canton, and status.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', description: 'Company name or CHE-UID (e.g. Roche)' },
+          canton: { type: 'string', description: 'Optional 2-letter Swiss canton code (e.g. ZH, BS, GE)' },
+          limit: { type: 'integer', default: 10 }
+        },
+        required: ['q']
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          count: { type: 'integer' },
+          items: { type: 'array', items: { type: 'object' } }
+        },
+        required: ['count', 'items']
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        const p = new URLSearchParams({ q: input.q, limit: String(input.limit || 10) });
+        if (input.canton) p.set('canton', input.canton);
+        const d = await (await fetch('/v1/swiss-zefix/search?' + p)).json();
+        return { count: d.count || 0, items: d.items || [] };
+      }
+    },
+    {
+      name: 'gdpr_revdsg_website_audit',
+      title: 'GDPR / DSGVO / Swiss revDSG Website Privacy & Security Auditor',
+      description: 'Passively inspect a public website URL for external Google Fonts US IP leaks, third-party trackers without CMP consent, WordPress xmlrpc exposure, SSL validity, and HTTP security headers.',
+      inputSchema: {
+        type: 'object',
+        properties: { url: { type: 'string', description: 'Public https:// URL to scan' } },
+        required: ['url']
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          final_url: { type: 'string' },
+          compliance_risk_score: { type: 'integer' },
+          risk_level: { type: 'string' },
+          external_google_fonts_loaded: { type: 'boolean' },
+          missing_security_headers: { type: 'array', items: { type: 'string' } },
+          issues_summary: { type: 'array', items: { type: 'string' } }
+        },
+        required: ['compliance_risk_score', 'risk_level', 'issues_summary']
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        return await (await fetch('/v1/gdpr-audit/scan?url=' + encodeURIComponent(input.url))).json();
+      }
+    },
+    {
+      name: 'ted_europa_tenders',
+      title: 'TED Europa Public Procurement Tenders',
+      description: 'Query official EU/EEA/Swiss public procurement notices from TED Europa Search API v3.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          countries: { type: 'string', default: 'CHE,DEU' },
+          q: { type: 'string', default: 'software' },
+          limit: { type: 'integer', default: 10 }
+        }
+      },
+      outputSchema: {
+        type: 'object',
+        properties: { count: { type: 'integer' }, items: { type: 'array', items: { type: 'object' } } },
+        required: ['count', 'items']
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        const p = new URLSearchParams({ countries: input.countries || 'CHE,DEU', q: input.q || 'software', limit: String(input.limit || 10) });
+        const d = await (await fetch('/v1/ted-europa/tenders?' + p)).json();
+        return { count: d.count || 0, items: d.items || [] };
+      }
+    },
+    {
+      name: 'openfda_recalls',
+      title: 'openFDA Drug, Medical Device & Food Recalls Monitor',
+      description: 'Query official US FDA enforcement recalls by category (drug, device, food) and classification.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', enum: ['drug', 'device', 'food'], default: 'drug' },
+          classification: { type: 'string', default: 'Class I' },
+          limit: { type: 'integer', default: 10 }
+        }
+      },
+      outputSchema: {
+        type: 'object',
+        properties: { count: { type: 'integer' }, items: { type: 'array', items: { type: 'object' } } },
+        required: ['count', 'items']
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        const p = new URLSearchParams({ category: input.category || 'drug', classification: input.classification || 'Class I', limit: String(input.limit || 10) });
+        const d = await (await fetch('/v1/openfda/recalls?' + p)).json();
+        return { count: d.count || 0, items: d.items || [] };
+      }
+    },
+    {
+      name: 'eu_horizon_grants',
+      title: 'EU Funding & Horizon Europe Grants Discovery',
+      description: 'Search live open European Commission SEDIA / Horizon Europe grants and funding calls.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', default: 'AI' },
+          status: { type: 'string', default: 'open' },
+          limit: { type: 'integer', default: 10 }
+        }
+      },
+      outputSchema: {
+        type: 'object',
+        properties: { count: { type: 'integer' }, items: { type: 'array', items: { type: 'object' } } },
+        required: ['count', 'items']
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        const p = new URLSearchParams({ q: input.q || 'AI', status: input.status || 'open', limit: String(input.limit || 10) });
+        const d = await (await fetch('/v1/eu-grants/search?' + p)).json();
+        return { count: d.count || 0, items: d.items || [] };
+      }
+    },
+    {
+      name: 'swiss_building_energy_lookup',
+      title: 'Swiss Building Heating, Solar & HLK Advisory Lookup',
+      description: 'Look up any Swiss street address or Federal EGID in official BFS GWR + BFE Sonnendach.ch for heating system, energy source, rooftop PV kWh/year, and HVAC/HLK engineering constraints.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          address: { type: 'string', description: 'Swiss street address (e.g. Bahnhofstrasse 1, 8001 Zuerich)' },
+          egid: { type: 'string', description: 'Optional Federal Building EGID' }
+        }
+      },
+      outputSchema: {
+        type: 'object',
+        properties: {
+          matched_address: { type: 'string' },
+          building: { type: 'object' },
+          hvac_heating: { type: 'object' },
+          solar_potential: { type: 'object' },
+          engineering_advisory: { type: 'object' }
+        },
+        required: ['matched_address', 'building', 'hvac_heating', 'solar_potential', 'engineering_advisory']
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        const p = new URLSearchParams();
+        if (input.address) p.set('address', input.address);
+        if (input.egid) p.set('egid', input.egid);
+        return await (await fetch('/v1/swiss-building-energy/lookup?' + p)).json();
+      }
+    }
+  ];
+  let ok = 0;
+  for (const t of tools) {
+    try { await document.modelContext.registerTool(t); ok++; } catch (e) {}
+  }
+  if (ok > 0 && badge) {
+    badge.className = 'badge';
+    badge.textContent = `WebMCP Active: ${ok}/6 Tools Registered`;
+  }
+})();
+</script>
 </body></html>"""
