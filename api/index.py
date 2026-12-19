@@ -799,11 +799,12 @@ def _swiss_building_energy_sync(address: str = "", egid: str = "", include_roof_
             raise HTTPException(status_code=404, detail=f"Address matched ('{matched_label}') but no GWR EGID returned.")
 
     g_url = "https://api3.geo.admin.ch/rest/services/ech/MapServer/find?" + urllib.parse.urlencode({
-        "layer": "ch.bfs.gebaeude_wohnungs_register", "searchField": "egid", "searchText": egid_clean, "returnGeometry": "false"
+        "layer": "ch.bfs.gebaeude_wohnungs_register", "searchField": "egid", "searchText": egid_clean, "contains": "false", "returnGeometry": "false"
     })
     g_resp = _geo_get(g_url)
     g_list = g_resp.get("results") or []
-    g = (g_list[0].get("attributes") or {}) if g_list else {}
+    exact_g = [x for x in g_list if str((x.get("attributes") or {}).get("egid") or "") == egid_clean]
+    g = ((exact_g or g_list)[0].get("attributes") or {}) if g_list else {}
 
     sol_url = "https://api3.geo.admin.ch/rest/services/api/MapServer/find?" + urllib.parse.urlencode({
         "layer": "ch.bfe.solarenergie-eignung-daecher", "searchField": "gwr_egid", "searchText": egid_clean, "contains": "false", "returnGeometry": "false"
