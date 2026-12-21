@@ -3,6 +3,7 @@
 [![Live API](https://img.shields.io/badge/API-Live%20on%20Vercel-black)](https://swiss-data-tools-api.vercel.app/docs)
 [![Apify Store](https://img.shields.io/badge/Apify%20Store-5%20Actors-00b894)](https://apify.com/swiss_data_tools)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Levjul/swiss-data-tools-api)
+[![M8ven Score](https://m8ven.ai/badge/mcp/levjul-swiss-data-tools-api-pvetf9?v=3720a7720ce11d585bab693ddb521d08)](https://m8ven.ai/mcp/levjul-swiss-data-tools-api-pvetf9?s=readme)
 
 Production-ready, zero-proxy **FastAPI** serverless microservice + standalone **Model Context Protocol (MCP) server** (`mcp_server.py`) unifying six official Swiss, European, and U.S. public data & compliance engines:
 

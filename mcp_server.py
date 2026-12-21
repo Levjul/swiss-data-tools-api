@@ -21,10 +21,18 @@ import urllib.request
 BASE_URL = os.getenv("SWISS_DATA_API_URL", "https://swiss-data-tools-api.vercel.app").rstrip("/")
 RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "").strip()
 
+READ_ONLY_PUBLIC_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": True,
+}
+
 TOOLS = [
     {
         "name": "swiss_zefix_search",
         "description": "Search the official Swiss Commercial Register (ZefixREST) and enrich companies with CHE-UID, canton, legal form, full address, purpose, audit firms, and SHAB history.",
+        "annotations": {**READ_ONLY_PUBLIC_ANNOTATIONS, "title": "Swiss Zefix Commercial Register & UID Search"},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -39,6 +47,7 @@ TOOLS = [
     {
         "name": "swiss_building_energy_lookup",
         "description": "Look up Swiss building energy intelligence from official BFS GWR & BFE Sonnendach.ch by address or EGID: construction year, heating generator/fuel (oil/gas/heat pump retrofit candidate), heating demand kWh/yr, and solar PV yield kWh/yr.",
+        "annotations": {**READ_ONLY_PUBLIC_ANNOTATIONS, "title": "Swiss Building Energy & Solar Lookup"},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -51,6 +60,7 @@ TOOLS = [
     {
         "name": "gdpr_website_audit",
         "description": "Audit a public website for GDPR / DSGVO / Swiss revDSG compliance & security: external Google Fonts leaks, CMP consent banners, trackers, SSL expiry, 6 HTTP security headers, CMS/WordPress plugins, and /xmlrpc.php.",
+        "annotations": {**READ_ONLY_PUBLIC_ANNOTATIONS, "title": "GDPR / DSGVO / Swiss revDSG Website Auditor"},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -63,6 +73,7 @@ TOOLS = [
     {
         "name": "ted_europa_tenders",
         "description": "Search active European & DACH public procurement tenders via official TED Europa API v3 with buyer emails, CPV codes, deadlines, and estimated contract values.",
+        "annotations": {**READ_ONLY_PUBLIC_ANNOTATIONS, "title": "TED Europa Public Procurement Tenders"},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -77,6 +88,7 @@ TOOLS = [
     {
         "name": "openfda_recalls",
         "description": "Search U.S. FDA Drug, Medical Device, and Food recall enforcement reports via official openFDA API.",
+        "annotations": {**READ_ONLY_PUBLIC_ANNOTATIONS, "title": "openFDA Recalls Monitor"},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -91,6 +103,7 @@ TOOLS = [
     {
         "name": "eu_horizon_grants",
         "description": "Search European Commission Funding & Tenders / Horizon Europe grant calls with EUR budgets, deadlines, and partner-search status.",
+        "annotations": {**READ_ONLY_PUBLIC_ANNOTATIONS, "title": "EU Funding & Horizon Europe Grants"},
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -117,7 +130,7 @@ def call_tool(name: str, args: dict) -> dict:
         raise ValueError(f"Unknown tool: {name}")
     params = {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in (args or {}).items() if v is not None and v != ""}
     url = f"{BASE_URL}{ENDPOINT_MAP[name]}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
-    headers = {"User-Agent": "SwissDataToolsMCP/1.1", "Accept": "application/json"}
+    headers = {"User-Agent": "SwissDataToolsMCP/1.2.1", "Accept": "application/json"}
     if RAPIDAPI_KEY:
         headers["X-RapidAPI-Key"] = RAPIDAPI_KEY
     req = urllib.request.Request(url, headers=headers)
@@ -150,7 +163,7 @@ def main() -> None:
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.1.0"},
+                    "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.2.1"},
                 },
             })
         elif method == "notifications/initialized":
