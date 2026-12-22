@@ -134,7 +134,7 @@ class TestRemoteStreamableHttpMcp(unittest.TestCase):
             api_index._handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
         )
         self.assertEqual(init_res["result"]["protocolVersion"], "2025-03-26")
-        self.assertEqual(init_res["result"]["serverInfo"]["version"], "1.3.0")
+        self.assertEqual(init_res["result"]["serverInfo"]["version"], api_index.app.version)
 
         notif_res = asyncio.run(api_index._handle_mcp_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         self.assertIsNone(notif_res)
