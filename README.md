@@ -1,11 +1,12 @@
 # Swiss & EU Public Data & Compliance API Suite + MCP Server
 
-[![Live API](https://img.shields.io/badge/API-Live%20on%20Vercel-black)](https://swiss-data-tools-api.vercel.app/docs)
+[![Sovereign Swiss API](https://img.shields.io/badge/Live%20API-Geneva%2C%20CH%20(api.lebediev.ch)-c81e1e)](https://api.lebediev.ch/docs)
+[![Prüfwerk.ch](https://img.shields.io/badge/CH--nDSG%20Auditor-pruefwerk.ch-111827)](https://pruefwerk.ch)
 [![Apify Store](https://img.shields.io/badge/Apify%20Store-5%20Actors-00b894)](https://apify.com/swiss_data_tools)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Levjul/swiss-data-tools-api)
 [![M8ven Score](https://m8ven.ai/badge/mcp/levjul-swiss-data-tools-api-pvetf9?v=3720a7720ce11d585bab693ddb521d08)](https://m8ven.ai/mcp/levjul-swiss-data-tools-api-pvetf9?s=readme)
 
-Production-ready, zero-proxy **FastAPI** serverless microservice + standalone **Model Context Protocol (MCP) server** (`mcp_server.py`) unifying six official Swiss, European, and U.S. public data & compliance engines:
+Production-ready, zero-proxy **FastAPI** microservice (hosted in **Geneva, Switzerland** on Infomaniak + Vercel serverless mirror) + standalone **Model Context Protocol (MCP) server** (`mcp_server.py`) unifying six official Swiss, European, and U.S. public data & compliance engines:
 
 | # | Engine | REST Endpoint | RapidAPI Hub | Apify Store Actor |
 | :--- | :--- | :--- | :--- | :--- |
@@ -18,18 +19,20 @@ Production-ready, zero-proxy **FastAPI** serverless microservice + standalone **
 
 ## Quick MCP Setup (Claude Desktop / Cursor / Windsurf / Antigravity)
 
-### Option 1 — Zero-Install Remote Streamable HTTP MCP (Recommended)
-Connect directly to the hosted MCP endpoint (discovery card at [`/.well-known/mcp/server-card.json`](https://swiss-data-tools-api.vercel.app/.well-known/mcp/server-card.json)):
+### Option 1 — Zero-Install Remote Streamable HTTP MCP (Recommended · Geneva, Switzerland)
+Connect directly to the Swiss-hosted MCP endpoint (discovery card at [`/.well-known/mcp/server-card.json`](https://api.lebediev.ch/.well-known/mcp/server-card.json)):
 
 ```json
 {
   "mcpServers": {
     "swiss-data-tools": {
-      "url": "https://swiss-data-tools-api.vercel.app/mcp"
+      "url": "https://api.lebediev.ch/mcp"
     }
   }
 }
 ```
+
+*(Serverless mirror also available at `https://swiss-data-tools-api.vercel.app/mcp`.)*
 
 ### Option 2 — Local stdio MCP (`Python 3.10+` stdlib only, zero packages)
 
@@ -44,12 +47,14 @@ Connect directly to the hosted MCP endpoint (discovery card at [`/.well-known/mc
 }
 ```
 
-## Live Interactive API Docs
-- OpenAPI / Swagger UI: [swiss-data-tools-api.vercel.app/docs](https://swiss-data-tools-api.vercel.app/docs)
+## Live Interactive Portals & API Docs
+- **Primary Swiss OpenAPI / Swagger UI (Geneva):** [api.lebediev.ch/docs](https://api.lebediev.ch/docs)
+- **Live CH-nDSG & HTTP-Security Express Auditor:** [pruefwerk.ch](https://pruefwerk.ch)
+- **Live Swiss Building Energy / HLK / Solar Portal:** [lebediev.ch](https://lebediev.ch)
 
 ## Author & Custom DACH Automation
-Engineered in Meilen (Zurich), Switzerland by **Denys Lebediev** (Dipl. Building/HVAC Engineer & Python/Data Specialist)
-- Malt: [malt.com/profile/denyslebediev](https://www.malt.com/profile/denyslebediev)
-- freelancermap.ch: [freelancermap.ch/profil/denys-lebediev](https://www.freelancermap.ch/profil/denys-lebediev)
+Engineered in **8706 Meilen (Zurich), Switzerland** by **Denys Lebediev** (Dipl. Building/HVAC Engineer & Python/Data Specialist)
+- Website: [lebediev.ch](https://lebediev.ch) · CH-nDSG Audits: [pruefwerk.ch](https://pruefwerk.ch)
+- Malt: [malt.com/profile/denyslebediev](https://www.malt.com/profile/denyslebediev) · freelancermap.ch: [freelancermap.ch/profil/denys-lebediev](https://www.freelancermap.ch/profil/denys-lebediev)
 - ORCID: [0009-0008-1209-5752](https://orcid.org/0009-0008-1209-5752)
-- Contact: `gogoswwiss@gmail.com`
+- Contact: `denys@lebediev.ch` (B2B Audits: `kontakt@pruefwerk.ch`)

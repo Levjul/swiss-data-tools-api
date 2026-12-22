@@ -29,8 +29,10 @@ app = FastAPI(
         "5) EU Funding & Horizon Europe Grants (SEDIA), "
         "6) Swiss Building Energy, Heating & Solar Intelligence (BFS GWR + BFE Sonnendach.ch)."
     ),
-    version="1.3.0",
+    version="1.3.1",
 )
+
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://api.lebediev.ch").rstrip("/")
 
 app.add_middleware(
     CORSMiddleware,
@@ -1156,7 +1158,7 @@ async def _handle_mcp_message(msg: dict) -> Optional[dict]:
             "result": {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.3.0"},
+                "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.3.1"},
             },
         }
     if method in ("notifications/initialized", "notifications/cancelled"):
@@ -1228,12 +1230,13 @@ async def mcp_discovery_card():
     return {
         "name": "io.github.Levjul/swiss-data-tools-mcp",
         "title": "Swiss & EU Public Data & Compliance MCP Server",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "transport": "streamable-http",
         "protocolVersions": ["2025-03-26", "2024-11-05"],
-        "endpoint": "https://swiss-data-tools-api.vercel.app/mcp",
+        "endpoint": f"{PUBLIC_BASE_URL}/mcp",
         "repository": "https://github.com/Levjul/swiss-data-tools-api",
-        "docs": "https://swiss-data-tools-api.vercel.app/docs",
+        "docs": f"{PUBLIC_BASE_URL}/docs",
+        "website": "https://lebediev.ch",
         "tools_count": len(MCP_TOOLS),
         "tools": [{"name": t["name"], "description": t["description"], "annotations": t["annotations"]} for t in MCP_TOOLS],
     }
@@ -1247,10 +1250,10 @@ async def health():
     return {
         "status": "ok",
         "service": "swiss-data-tools-api",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "engines": 6,
         "webmcp": "chrome-159-outputSchema",
-        "remote_mcp": "https://swiss-data-tools-api.vercel.app/mcp",
+        "remote_mcp": f"{PUBLIC_BASE_URL}/mcp",
     }
 
 
@@ -1269,14 +1272,14 @@ code{background:#e2e8f0;padding:2px 6px;border-radius:6px;font-size:.9em}
 a{color:#2563eb;text-decoration:none} a:hover{text-decoration:underline}
 </style></head><body>
 <h1>Swiss &amp; EU Public Data &amp; Compliance API Suite <span id="webmcpBadge" class="badge wait">WebMCP Chrome 159+ Spec Ready</span></h1>
-<p class="sub">Zero-proxy, real-time B2B data APIs engineered in Meilen, Switzerland &middot; <a href="/docs">Interactive OpenAPI Docs (/docs)</a> &middot; <a href="https://apify.com/swiss_data_tools">Apify Store</a> &middot; <a href="https://huggingface.co/spaces/levgogo/swiss-building-energy-demo">Live Building Energy Demo</a></p>
+<p class="sub">Zero-proxy, real-time B2B data APIs hosted in Geneva, Switzerland &middot; <a href="/docs">Interactive OpenAPI Docs (/docs)</a> &middot; <a href="https://lebediev.ch">lebediev.ch</a> &middot; <a href="https://pruefwerk.ch">pruefwerk.ch (CH-nDSG)</a> &middot; <a href="https://apify.com/swiss_data_tools">Apify Store</a></p>
 <div class="card"><strong>1. Swiss Zefix + UID KYB Register:</strong> <code>GET /v1/swiss-zefix/search?q=Roche&amp;canton=BS</code></div>
 <div class="card"><strong>2. GDPR / DSGVO / revDSG &amp; Google Fonts Auditor:</strong> <code>GET /v1/gdpr-audit/scan?url=https://example.ch</code></div>
 <div class="card"><strong>3. TED Europa Public Procurement v3:</strong> <code>GET /v1/ted-europa/tenders?countries=CHE,DEU&amp;q=software</code></div>
 <div class="card"><strong>4. openFDA Recalls Enforcement Monitor:</strong> <code>GET /v1/openfda/recalls?category=drug&amp;classification=Class%20I</code></div>
 <div class="card"><strong>5. EU Funding &amp; Horizon Europe Grants:</strong> <code>GET /v1/eu-grants/search?q=AI&amp;status=open</code></div>
 <div class="card"><strong>6. Swiss Building Energy, Heating &amp; Solar (BFS GWR + Sonnendach):</strong> <code>GET /v1/swiss-building-energy/lookup?address=Bahnhofstrasse%201,%208001%20Zuerich</code></div>
-<p style="font-size:.9rem;color:#64748b">Native <strong>WebMCP</strong> (<code>document.modelContext.registerTool</code> with <code>outputSchema</code>) + <strong>Remote Streamable HTTP MCP</strong> (<code>POST /mcp</code> &middot; <a href="/.well-known/mcp/server-card.json">Server Card</a>) + stdio MCP (<a href="https://github.com/Levjul/swiss-data-tools-api">GitHub</a>) &middot; Custom CH-nDSG audits &amp; DACH automation: <a href="mailto:gogoswwiss@gmail.com">gogoswwiss@gmail.com</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
+<p style="font-size:.9rem;color:#64748b">Native <strong>WebMCP</strong> (<code>document.modelContext.registerTool</code> with <code>outputSchema</code>) + <strong>Remote Streamable HTTP MCP</strong> (<code>POST /mcp</code> &middot; <a href="/.well-known/mcp/server-card.json">Server Card</a>) + stdio MCP (<a href="https://github.com/Levjul/swiss-data-tools-api">GitHub</a>) &middot; Swiss CH-nDSG audits: <a href="https://pruefwerk.ch">pruefwerk.ch</a> &middot; Contact: <a href="mailto:denys@lebediev.ch">denys@lebediev.ch</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
 <script>
 (async function initWebMCP() {
   const badge = document.getElementById('webmcpBadge');
