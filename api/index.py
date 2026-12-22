@@ -14,14 +14,14 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 app = FastAPI(
     title="Swiss & EU Public Data & Compliance API Suite",
     description=(
-        "High-margin, zero-proxy REST APIs built in Switzerland (Meilen, ZH): "
+        "High-margin, zero-proxy REST APIs + Remote Streamable HTTP MCP Server built in Switzerland (Meilen, ZH): "
         "1) Swiss Zefix Commercial Register + UID KYB Enrichment, "
         "2) GDPR / DSGVO / Swiss revDSG & Google Fonts Website Security Auditor, "
         "3) TED Europa Public Procurement & EU Tenders v3, "
@@ -29,14 +29,15 @@ app = FastAPI(
         "5) EU Funding & Horizon Europe Grants (SEDIA), "
         "6) Swiss Building Energy, Heating & Solar Intelligence (BFS GWR + BFE Sonnendach.ch)."
     ),
-    version="1.2.0",
+    version="1.3.0",
 )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "OPTIONS"],
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["Mcp-Session-Id"],
 )
 
 
@@ -970,11 +971,287 @@ async def swiss_building_energy_lookup(
 
 
 # ---------------------------------------------------------------------------
+# 7. REMOTE STREAMABLE HTTP MCP SERVER (POST /mcp + DISCOVERY CARD)
+# ---------------------------------------------------------------------------
+MCP_READ_ONLY_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": True,
+}
+
+MCP_TOOLS = [
+    {
+        "name": "swiss_zefix_search",
+        "description": "Search the official Swiss Commercial Register (ZefixREST) and enrich companies with CHE-UID, canton, legal form, full address, purpose, audit firms, and SHAB history.",
+        "annotations": {**MCP_READ_ONLY_ANNOTATIONS, "title": "Swiss Zefix Commercial Register & UID Search"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "description": "Company name or Swiss UID (e.g. 'Roche' or 'CHE-344.557.924')"},
+                "canton": {"type": "string", "description": "Optional 2-letter Swiss canton code (ZH, ZG, GE, BS, etc.)"},
+                "legal_form": {"type": "string", "description": "Optional legal form (AG, GmbH, EIU, Verein, Stiftung)"},
+                "limit": {"type": "integer", "default": 5},
+            },
+            "required": ["q"],
+        },
+    },
+    {
+        "name": "swiss_building_energy_lookup",
+        "description": "Look up Swiss building energy intelligence from official BFS GWR & BFE Sonnendach.ch by address or EGID: construction year, heating generator/fuel, heating demand kWh/yr, solar PV yield kWh/yr, and HLK engineering advisory.",
+        "annotations": {**MCP_READ_ONLY_ANNOTATIONS, "title": "Swiss Building Energy & Solar Lookup"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "address": {"type": "string", "description": "Swiss street address (e.g. 'Bahnhofstrasse 1, 8001 Zuerich')"},
+                "egid": {"type": "string", "description": "Optional Swiss Federal Building ID (EGID)"},
+                "include_roof_segments": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "gdpr_website_audit",
+        "description": "Audit a public website for GDPR / DSGVO / Swiss revDSG compliance & security: external Google Fonts leaks, CMP consent banners, trackers, SSL expiry, 6 HTTP security headers, CMS/WordPress plugins, and /xmlrpc.php.",
+        "annotations": {**MCP_READ_ONLY_ANNOTATIONS, "title": "GDPR / DSGVO / Swiss revDSG Website Auditor"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Public website URL to audit (e.g. 'https://www.admin.ch')"},
+                "check_wp_xmlrpc": {"type": "boolean", "default": True},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "ted_europa_tenders",
+        "description": "Search active European & DACH public procurement tenders via official TED Europa API v3 with buyer emails, CPV codes, deadlines, and estimated contract values.",
+        "annotations": {**MCP_READ_ONLY_ANNOTATIONS, "title": "TED Europa Public Procurement Tenders"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "default": ""},
+                "countries": {"type": "string", "default": "CHE,DEU,AUT", "description": "Comma-separated ISO-3 country codes"},
+                "cpv": {"type": "string", "default": ""},
+                "days": {"type": "integer", "default": 14},
+                "limit": {"type": "integer", "default": 10},
+            },
+        },
+    },
+    {
+        "name": "openfda_recalls",
+        "description": "Search U.S. FDA Drug, Medical Device, and Food recall enforcement reports via official openFDA API.",
+        "annotations": {**MCP_READ_ONLY_ANNOTATIONS, "title": "openFDA Recalls Monitor"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "category": {"type": "string", "enum": ["drug", "device", "food"], "default": "drug"},
+                "q": {"type": "string", "default": ""},
+                "classification": {"type": "string", "default": "", "description": "Class I, Class II, or Class III"},
+                "days": {"type": "integer", "default": 90},
+                "limit": {"type": "integer", "default": 10},
+            },
+        },
+    },
+    {
+        "name": "eu_horizon_grants",
+        "description": "Search European Commission Funding & Tenders / Horizon Europe grant calls with EUR budgets, deadlines, and partner-search status.",
+        "annotations": {**MCP_READ_ONLY_ANNOTATIONS, "title": "EU Funding & Horizon Europe Grants"},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "q": {"type": "string", "default": "artificial intelligence"},
+                "status": {"type": "string", "default": "open,forthcoming"},
+                "limit": {"type": "integer", "default": 10},
+            },
+        },
+    },
+]
+
+
+def _clamp_int(val, default: int, lo: int, hi: int) -> int:
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        n = default
+    return max(lo, min(hi, n))
+
+
+async def _dispatch_mcp_tool(tool_name: str, args: dict) -> dict:
+    a = args if isinstance(args, dict) else {}
+    if tool_name == "swiss_zefix_search":
+        q = str(a.get("q") or "").strip()
+        if not q:
+            raise ValueError("Missing required parameter 'q'")
+        return await asyncio.to_thread(
+            _zefix_search_sync,
+            q,
+            True,
+            (str(a["canton"]).strip() or None) if a.get("canton") else None,
+            (str(a["legal_form"]).strip() or None) if a.get("legal_form") else None,
+            _clamp_int(a.get("limit"), 5, 1, 25),
+            True,
+            False,
+        )
+    if tool_name == "swiss_building_energy_lookup":
+        return await asyncio.to_thread(
+            _swiss_building_energy_sync,
+            str(a.get("address") or ""),
+            str(a.get("egid") or ""),
+            bool(a.get("include_roof_segments", False)),
+        )
+    if tool_name == "gdpr_website_audit":
+        url = str(a.get("url") or "").strip()
+        if not url:
+            raise ValueError("Missing required parameter 'url'")
+        return await asyncio.to_thread(
+            _gdpr_audit_sync,
+            url,
+            bool(a.get("check_wp_xmlrpc", True)),
+        )
+    if tool_name == "ted_europa_tenders":
+        return await asyncio.to_thread(
+            _ted_search_sync,
+            str(a.get("q") or ""),
+            str(a.get("countries") or "CHE,DEU,AUT"),
+            str(a.get("cpv") or ""),
+            _clamp_int(a.get("days"), 14, 1, 365),
+            _clamp_int(a.get("limit"), 10, 1, 25),
+            1,
+            "eng",
+        )
+    if tool_name == "openfda_recalls":
+        return await asyncio.to_thread(
+            _openfda_search_sync,
+            str(a.get("category") or "drug"),
+            str(a.get("q") or ""),
+            str(a.get("classification") or ""),
+            _clamp_int(a.get("days"), 90, 1, 1825),
+            _clamp_int(a.get("limit"), 10, 1, 25),
+        )
+    if tool_name == "eu_horizon_grants":
+        return await asyncio.to_thread(
+            _eu_grants_sync,
+            str(a.get("q") or "artificial intelligence"),
+            str(a.get("status") or "open,forthcoming"),
+            _clamp_int(a.get("limit"), 10, 1, 25),
+            1,
+        )
+    raise ValueError(f"Unknown tool: {tool_name}")
+
+
+async def _handle_mcp_message(msg: dict) -> Optional[dict]:
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
+        return {"jsonrpc": "2.0", "id": msg.get("id") if isinstance(msg, dict) else None, "error": {"code": -32600, "message": "Invalid Request"}}
+    mid = msg.get("id")
+    method = str(msg.get("method") or "")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        requested = str(params.get("protocolVersion") or "2025-03-26")
+        supported = {"2025-03-26", "2024-11-05"}
+        version = requested if requested in supported else "2025-03-26"
+        return {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.3.0"},
+            },
+        }
+    if method in ("notifications/initialized", "notifications/cancelled"):
+        return None
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": MCP_TOOLS}}
+    if method == "tools/call":
+        tname = str(params.get("name") or "")
+        targs = params.get("arguments") or {}
+        try:
+            data = await _dispatch_mcp_tool(tname, targs)
+            return {
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, indent=2)}],
+                    "structuredContent": data,
+                    "isError": False,
+                },
+            }
+        except HTTPException as he:
+            return {
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {"isError": True, "content": [{"type": "text", "text": f"HTTP {he.status_code}: {he.detail}"}]},
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": mid,
+                "result": {"isError": True, "content": [{"type": "text", "text": f"Error: {exc}"}]},
+            }
+    if mid is None:
+        return None
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+@app.post("/mcp", tags=["Remote MCP"])
+async def mcp_streamable_http(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+        )
+    if isinstance(payload, list):
+        if not payload:
+            return JSONResponse(status_code=400, content={"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Empty batch"}})
+        responses = []
+        for item in payload:
+            res = await _handle_mcp_message(item)
+            if res is not None:
+                responses.append(res)
+        if not responses:
+            return Response(status_code=202)
+        return JSONResponse(content=responses)
+    res = await _handle_mcp_message(payload)
+    if res is None:
+        return Response(status_code=202)
+    return JSONResponse(content=res)
+
+
+@app.get("/mcp", tags=["Remote MCP"])
+@app.get("/.well-known/mcp/server-card.json", tags=["Remote MCP"])
+async def mcp_discovery_card():
+    return {
+        "name": "io.github.Levjul/swiss-data-tools-mcp",
+        "title": "Swiss & EU Public Data & Compliance MCP Server",
+        "version": "1.3.0",
+        "transport": "streamable-http",
+        "protocolVersions": ["2025-03-26", "2024-11-05"],
+        "endpoint": "https://swiss-data-tools-api.vercel.app/mcp",
+        "repository": "https://github.com/Levjul/swiss-data-tools-api",
+        "docs": "https://swiss-data-tools-api.vercel.app/docs",
+        "tools_count": len(MCP_TOOLS),
+        "tools": [{"name": t["name"], "description": t["description"], "annotations": t["annotations"]} for t in MCP_TOOLS],
+    }
+
+
+# ---------------------------------------------------------------------------
 # PUBLIC LANDING & HEALTH
 # ---------------------------------------------------------------------------
 @app.get("/health", tags=["System"])
 async def health():
-    return {"status": "ok", "service": "swiss-data-tools-api", "version": "1.2.0", "engines": 6, "webmcp": "chrome-159-outputSchema"}
+    return {
+        "status": "ok",
+        "service": "swiss-data-tools-api",
+        "version": "1.3.0",
+        "engines": 6,
+        "webmcp": "chrome-159-outputSchema",
+        "remote_mcp": "https://swiss-data-tools-api.vercel.app/mcp",
+    }
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -999,7 +1276,7 @@ a{color:#2563eb;text-decoration:none} a:hover{text-decoration:underline}
 <div class="card"><strong>4. openFDA Recalls Enforcement Monitor:</strong> <code>GET /v1/openfda/recalls?category=drug&amp;classification=Class%20I</code></div>
 <div class="card"><strong>5. EU Funding &amp; Horizon Europe Grants:</strong> <code>GET /v1/eu-grants/search?q=AI&amp;status=open</code></div>
 <div class="card"><strong>6. Swiss Building Energy, Heating &amp; Solar (BFS GWR + Sonnendach):</strong> <code>GET /v1/swiss-building-energy/lookup?address=Bahnhofstrasse%201,%208001%20Zuerich</code></div>
-<p style="font-size:.9rem;color:#64748b">Native <strong>WebMCP</strong> (<code>document.modelContext.registerTool</code> with <code>outputSchema</code>) + stdio MCP server (<a href="https://github.com/Levjul/swiss-data-tools-api">GitHub</a>) &middot; Custom CH-nDSG audits &amp; DACH automation: <a href="mailto:gogoswwiss@gmail.com">gogoswwiss@gmail.com</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
+<p style="font-size:.9rem;color:#64748b">Native <strong>WebMCP</strong> (<code>document.modelContext.registerTool</code> with <code>outputSchema</code>) + <strong>Remote Streamable HTTP MCP</strong> (<code>POST /mcp</code> &middot; <a href="/.well-known/mcp/server-card.json">Server Card</a>) + stdio MCP (<a href="https://github.com/Levjul/swiss-data-tools-api">GitHub</a>) &middot; Custom CH-nDSG audits &amp; DACH automation: <a href="mailto:gogoswwiss@gmail.com">gogoswwiss@gmail.com</a> &middot; <a href="https://www.malt.com/profile/denyslebediev">Malt</a> &middot; <a href="https://www.freelancermap.ch/profil/denys-lebediev">freelancermap.ch</a></p>
 <script>
 (async function initWebMCP() {
   const badge = document.getElementById('webmcpBadge');

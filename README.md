@@ -18,7 +18,20 @@ Production-ready, zero-proxy **FastAPI** serverless microservice + standalone **
 
 ## Quick MCP Setup (Claude Desktop / Cursor / Windsurf / Antigravity)
 
-Zero external Python packages required (`Python 3.10+` stdlib only):
+### Option 1 — Zero-Install Remote Streamable HTTP MCP (Recommended)
+Connect directly to the hosted MCP endpoint (discovery card at [`/.well-known/mcp/server-card.json`](https://swiss-data-tools-api.vercel.app/.well-known/mcp/server-card.json)):
+
+```json
+{
+  "mcpServers": {
+    "swiss-data-tools": {
+      "url": "https://swiss-data-tools-api.vercel.app/mcp"
+    }
+  }
+}
+```
+
+### Option 2 — Local stdio MCP (`Python 3.10+` stdlib only, zero packages)
 
 ```json
 {

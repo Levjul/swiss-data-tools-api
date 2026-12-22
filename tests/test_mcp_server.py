@@ -125,5 +125,43 @@ class TestSwissDataToolsMcpServer(unittest.TestCase):
         self.assertEqual(responses[2]["error"]["code"], -32601)
 
 
+class TestRemoteStreamableHttpMcp(unittest.TestCase):
+    def test_remote_mcp_handlers_initialize_list_and_call(self) -> None:
+        import asyncio
+        from api import index as api_index
+
+        init_res = asyncio.run(
+            api_index._handle_mcp_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
+        )
+        self.assertEqual(init_res["result"]["protocolVersion"], "2025-03-26")
+        self.assertEqual(init_res["result"]["serverInfo"]["version"], "1.3.0")
+
+        notif_res = asyncio.run(api_index._handle_mcp_message({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        self.assertIsNone(notif_res)
+
+        ping_res = asyncio.run(api_index._handle_mcp_message({"jsonrpc": "2.0", "id": 2, "method": "ping"}))
+        self.assertEqual(ping_res["result"], {})
+
+        list_res = asyncio.run(api_index._handle_mcp_message({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}))
+        tools = list_res["result"]["tools"]
+        self.assertEqual([t["name"] for t in tools], EXPECTED_TOOLS)
+        for tool in tools:
+            for hint in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                self.assertIsInstance(tool["annotations"][hint], bool)
+
+        with patch.object(api_index, "_zefix_search_sync", return_value={"count": 1, "items": [{"name": "Roche"}]}) as mock_zefix:
+            call_res = asyncio.run(
+                api_index._handle_mcp_message({
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "swiss_zefix_search", "arguments": {"q": "Roche", "limit": 2}},
+                })
+            )
+            mock_zefix.assert_called_once()
+            self.assertFalse(call_res["result"]["isError"])
+            self.assertEqual(call_res["result"]["structuredContent"]["count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
