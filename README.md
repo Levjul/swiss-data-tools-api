@@ -1,7 +1,7 @@
 # Swiss & EU Public Data & Compliance API Suite + MCP Server
 
 [![Sovereign Swiss API](https://img.shields.io/badge/Live%20API-Geneva%2C%20CH%20(api.lebediev.ch)-c81e1e)](https://api.lebediev.ch/docs)
-[![Prüfwerk.ch](https://img.shields.io/badge/CH--nDSG%20Auditor-pruefwerk.ch-111827)](https://pruefwerk.ch)
+[![pruefwerk.ch](https://img.shields.io/badge/CH--nDSG%20Auditor-pruefwerk.ch-111827)](https://pruefwerk.ch)
 [![Apify Store](https://img.shields.io/badge/Apify%20Store-5%20Actors-00b894)](https://apify.com/swiss_data_tools)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Levjul/swiss-data-tools-api)
 [![M8ven Score](https://m8ven.ai/badge/mcp/levjul-swiss-data-tools-api-pvetf9?v=3720a7720ce11d585bab693ddb521d08)](https://m8ven.ai/mcp/levjul-swiss-data-tools-api-pvetf9?s=readme)
