@@ -1,6 +1,7 @@
 # Swiss & EU Public Data & Compliance API Suite + MCP Server
 
 [![Sovereign Swiss API](https://img.shields.io/badge/Live%20API-Geneva%2C%20CH%20(api.lebediev.ch)-c81e1e)](https://api.lebediev.ch/docs)
+[![Official MCP Registry](https://img.shields.io/badge/Official%20MCP%20Registry-ch.lebediev%2Fswiss--data--tools-0f4c81)](https://registry.modelcontextprotocol.io/v0/servers?search=ch.lebediev)
 [![pruefwerk.ch](https://img.shields.io/badge/CH--nDSG%20Auditor-pruefwerk.ch-111827)](https://pruefwerk.ch)
 [![Apify Store](https://img.shields.io/badge/Apify%20Store-5%20Actors-00b894)](https://apify.com/swiss_data_tools)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Levjul/swiss-data-tools-api)
