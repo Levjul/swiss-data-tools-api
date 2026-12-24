@@ -162,6 +162,48 @@ class TestRemoteStreamableHttpMcp(unittest.TestCase):
             self.assertFalse(call_res["result"]["isError"])
             self.assertEqual(call_res["result"]["structuredContent"]["count"], 1)
 
+    def test_pruefwerk_pdf_report_generation_de_and_en(self) -> None:
+        from api import index as api_index
+
+        sample_audit = {
+            "input_url": "https://example.ch",
+            "final_url": "https://example.ch/",
+            "reachable": True,
+            "http_status": 200,
+            "https_enforced": True,
+            "ssl_valid": True,
+            "ssl_days_remaining": 75,
+            "external_google_fonts_loaded": True,
+            "external_google_fonts_count": 2,
+            "external_google_fonts_sample": ["https://fonts.googleapis.com/css2?family=Inter"],
+            "consent_banner_detected": [],
+            "third_party_trackers_in_html": ["Google Analytics / GTM"],
+            "has_impressum_link": True,
+            "has_privacy_policy_link": True,
+            "cms_detected": "WordPress",
+            "wordpress_xmlrpc_exposed": True,
+            "missing_security_headers": ["Strict-Transport-Security", "Content-Security-Policy"],
+            "compliance_risk_score": 65,
+            "risk_level": "HIGH",
+            "issues_summary": [
+                "External Google Fonts loaded (2 refs) - GDPR/DSGVO IP leak risk",
+                "Third-party trackers present without recognizable CMP banner: Google Analytics / GTM",
+                "WordPress /xmlrpc.php endpoint enabled",
+            ],
+        }
+        import re
+        import zlib
+
+        for lang in ("de", "en"):
+            raw_pdf = api_index._build_pruefwerk_pdf(sample_audit, lang=lang)
+            self.assertTrue(raw_pdf.startswith(b"%PDF-"), f"Invalid PDF header for {lang}")
+            self.assertGreater(len(raw_pdf), 1500)
+            streams = re.findall(rb"stream\r?\n(.*?)\r?\nendstream", raw_pdf, re.S)
+            self.assertGreaterEqual(len(streams), 1)
+            decompressed = b"".join(zlib.decompress(s) for s in streams)
+            self.assertNotIn("ß".encode("latin-1"), decompressed)
+            self.assertIn(b"kontakt@pruefwerk.ch", decompressed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ import os
 import re
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +18,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fpdf import FPDF
 
 app = FastAPI(
     title="Swiss & EU Public Data & Compliance API Suite",
@@ -29,7 +31,7 @@ app = FastAPI(
         "5) EU Funding & Horizon Europe Grants (SEDIA), "
         "6) Swiss Building Energy, Heating & Solar Intelligence (BFS GWR + BFE Sonnendach.ch)."
     ),
-    version="1.3.1",
+    version="1.3.2",
 )
 
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "https://api.lebediev.ch").rstrip("/")
@@ -39,7 +41,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["Mcp-Session-Id"],
+    expose_headers=["Mcp-Session-Id", "Content-Disposition"],
 )
 
 
@@ -278,13 +280,25 @@ def _check_ssl_expiry(hostname: str, timeout: float = 5.0) -> tuple[bool, int | 
         return False, None, ""
 
 
-def _gdpr_audit_sync(raw_url: str, check_wp_xmlrpc: bool = True) -> dict:
+_AUDIT_CACHE: dict[tuple[str, bool], tuple[float, dict]] = {}
+_AUDIT_CACHE_TTL_SEC = 300.0
+_AUDIT_CACHE_MAX = 128
+
+
+def _gdpr_audit_sync(raw_url: str, check_wp_xmlrpc: bool = True, fresh: bool = False) -> dict:
     u = raw_url.strip()
     if not u.startswith(("http://", "https://")):
         u = "https://" + u
     parsed = urllib.parse.urlparse(u)
     host = parsed.hostname or ""
     _assert_public_host(host)
+
+    cache_key = (u.lower(), bool(check_wp_xmlrpc))
+    now_mono = time.monotonic()
+    if not fresh:
+        cached = _AUDIT_CACHE.get(cache_key)
+        if cached and (now_mono - cached[0]) < _AUDIT_CACHE_TTL_SEC:
+            return cached[1]
 
     ua = {"User-Agent": "Mozilla/5.0 (compatible; GDPRSecurityAuditorAPI/1.0)"}
     issues: list[str] = []
@@ -390,7 +404,7 @@ def _gdpr_audit_sync(raw_url: str, check_wp_xmlrpc: bool = True) -> dict:
 
     risk_score = min(100, risk_score)
     risk_level = "HIGH" if risk_score >= 45 else ("MEDIUM" if risk_score >= 20 else "LOW")
-    return {
+    result = {
         "input_url": raw_url, "final_url": final_url, "reachable": True, "http_status": status_code,
         "https_enforced": https_enforced, "ssl_valid": ssl_valid, "ssl_days_remaining": ssl_days, "ssl_issuer": ssl_issuer,
         "external_google_fonts_loaded": bool(gfont_urls), "external_google_fonts_count": len(gfont_urls),
@@ -400,14 +414,432 @@ def _gdpr_audit_sync(raw_url: str, check_wp_xmlrpc: bool = True) -> dict:
         "missing_security_headers": missing_headers, "compliance_risk_score": risk_score, "risk_level": risk_level,
         "issues_summary": issues,
     }
+    if len(_AUDIT_CACHE) >= _AUDIT_CACHE_MAX:
+        oldest_key = min(_AUDIT_CACHE.items(), key=lambda kv: kv[1][0])[0]
+        _AUDIT_CACHE.pop(oldest_key, None)
+    _AUDIT_CACHE[cache_key] = (time.monotonic(), result)
+    return result
+
+
+def _pdf_safe(text: str, max_len: int = 240) -> str:
+    s = str(text or "")
+    for src, dst in (
+        ("ß", "ss"),
+        ("\u2014", "-"),
+        ("\u2013", "-"),
+        ("\u2212", "-"),
+        ("\u2018", "'"),
+        ("\u2019", "'"),
+        ("\u201c", '"'),
+        ("\u201d", '"'),
+        ("\u2026", "..."),
+        ("\u2022", "*"),
+        ("\u00a0", " "),
+        ("\u2192", "->"),
+    ):
+        s = s.replace(src, dst)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > max_len:
+        s = s[: max_len - 3].rstrip() + "..."
+    return s.encode("latin-1", "replace").decode("latin-1")
+
+
+def _localize_issue_de(issue: str) -> str:
+    s = str(issue or "")
+    if s.startswith("External Google Fonts loaded"):
+        m = re.search(r"\((\d+)", s)
+        n = m.group(1) if m else "1+"
+        return f"Externe Google Fonts erkannt ({n} Referenz/en) - unbemerkte US-IP-Übertragung (CH-revDSG / DSGVO Risiko)."
+    if s.startswith("Third-party trackers present without recognizable CMP banner:"):
+        tail = s.split(":", 1)[1].strip()
+        return f"Drittanbieter-Tracker ohne erkennbares Consent-Banner (CMP): {tail}."
+    if s.startswith("Missing ") and "HTTP security headers" in s:
+        m = re.search(r"Missing (\d+/6) HTTP security headers \(([^)]+)\)", s)
+        if m:
+            return f"Fehlende HTTP-Sicherheitsheader ({m.group(1)}): {m.group(2)}."
+    if s.startswith("Missing HTTP security headers:"):
+        tail = s.split(":", 1)[1].strip()
+        return f"Fehlende HTTP-Sicherheitsheader: {tail}."
+    if s.startswith("No clear Privacy Policy"):
+        return "Kein klar erkennbarer Link zur Datenschutzerklärung auf der Startseite gefunden."
+    if s.startswith("No clear Impressum"):
+        return "Kein klar erkennbarer Impressum-Link auf der Startseite gefunden (Art. 3 UWG)."
+    if s.startswith("WordPress /xmlrpc.php"):
+        return "WordPress /xmlrpc.php Endpunkt öffentlich erreichbar (Brute-Force- / DDoS-Angriffsfläche)."
+    if s.startswith("HTTPS not enforced"):
+        return "Kein erzwungenes HTTPS (End-URL über unverschlüsseltes HTTP)."
+    if s.startswith("SSL certificate invalid"):
+        return "SSL-Zertifikat ungültig oder Port 443 nicht erreichbar."
+    if s.startswith("SSL certificate expires soon"):
+        return f"SSL-Zertifikat läuft bald ab ({s})."
+    return s
+
+
+def _build_pruefwerk_pdf(audit: dict, lang: str = "de") -> bytes:
+    is_en = (lang or "de").lower().startswith("en")
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.add_page()
+
+    # Top Swiss dark slate bar
+    pdf.set_fill_color(17, 24, 39)
+    pdf.rect(0, 0, 210, 4.5, style="F")
+
+    # Swiss red emblem + crisp white cross
+    pdf.set_fill_color(200, 30, 30)
+    pdf.rect(15, 12, 10, 10, style="F")
+    pdf.set_fill_color(255, 255, 255)
+    pdf.rect(17.1, 16.0, 5.8, 2.0, style="F")
+    pdf.rect(19.0, 14.1, 2.0, 5.8, style="F")
+
+    # Brand header
+    pdf.set_xy(28, 11.5)
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.set_text_color(17, 24, 39)
+    brand_txt = _pdf_safe("Prüfwerk")
+    pdf.cell(pdf.get_string_width(brand_txt) + 2.5, 7, brand_txt, border=0)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(107, 114, 128)
+    pdf.cell(45, 7.6, _pdf_safe("· pruefwerk.ch"), border=0)
+
+    pdf.set_xy(28, 18.2)
+    pdf.set_font("Helvetica", "", 9.2)
+    pdf.set_text_color(75, 85, 99)
+    subtitle = (
+        "Technical Swiss revDSG & HTTP Security Express Report"
+        if is_en
+        else "Technischer CH-revDSG & HTTP-Security Kurzbericht"
+    )
+    pdf.cell(100, 5, _pdf_safe(subtitle), border=0)
+
+    # Right metadata block
+    now_str = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    pdf.set_xy(132, 11.5)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.set_text_color(17, 24, 39)
+    pdf.cell(63, 4.3, _pdf_safe("8706 Meilen (ZH), Schweiz"), align="R", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(132)
+    pdf.set_font("Helvetica", "", 8.2)
+    pdf.set_text_color(107, 114, 128)
+    pdf.cell(63, 4.2, _pdf_safe(("Date: " if is_en else "Datum: ") + now_str), align="R", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(132)
+    pdf.cell(63, 4.2, _pdf_safe("Server: Genf (CH) · api.lebediev.ch"), align="R")
+
+    # Divider line
+    pdf.set_draw_color(229, 231, 235)
+    pdf.set_line_width(0.35)
+    pdf.line(15, 26.5, 195, 26.5)
+
+    # Risk summary banner
+    score = int(audit.get("compliance_risk_score") or 0)
+    level = str(audit.get("risk_level") or ("HIGH" if score >= 45 else ("MEDIUM" if score >= 20 else "LOW")))
+    if score >= 45:
+        accent_rgb, pill_bg, pill_fg = (185, 28, 28), (254, 242, 242), (153, 27, 27)
+        lvl_label = "HIGH RISK" if is_en else "HOHES RISIKO"
+    elif score >= 20:
+        accent_rgb, pill_bg, pill_fg = (180, 83, 9), (255, 251, 235), (146, 64, 14)
+        lvl_label = "MEDIUM RISK" if is_en else "MITTLERES RISIKO"
+    else:
+        accent_rgb, pill_bg, pill_fg = (6, 95, 70), (236, 253, 245), (6, 95, 70)
+        lvl_label = "LOW RISK" if is_en else "GERINGES RISIKO"
+
+    y_ban = 31.0
+    pdf.set_fill_color(248, 250, 252)
+    pdf.set_draw_color(226, 232, 240)
+    pdf.rect(15, y_ban, 180, 23, style="DF")
+    pdf.set_fill_color(*accent_rgb)
+    pdf.rect(15, y_ban, 2.2, 23, style="F")
+
+    final_url = str(audit.get("final_url") or audit.get("input_url") or "")
+    http_st = audit.get("http_status")
+    cms_raw = str(audit.get("cms_detected") or "Unknown")
+    cms = ("Static / Custom" if is_en else "Statisch / Standard") if cms_raw == "Unknown" else cms_raw
+    ssl_days = audit.get("ssl_days_remaining")
+    ssl_txt = (f"SSL {ssl_days}d" if ssl_days is not None else ("SSL n/a" if is_en else "SSL k.A."))
+    meta_line = f"HTTP {http_st or '-'}  ·  CMS: {cms}  ·  {ssl_txt}"
+
+    pdf.set_xy(20.5, y_ban + 3.0)
+    pdf.set_font("Helvetica", "", 8.0)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(115, 4.2, _pdf_safe("AUDITED WEBSITE" if is_en else "GEPRÜFTE WEBSITE"))
+    pdf.set_xy(20.5, y_ban + 7.5)
+    pdf.set_font("Helvetica", "B", 11.2)
+    pdf.set_text_color(17, 24, 39)
+    pdf.cell(116, 6.0, _pdf_safe(final_url, max_len=66))
+    pdf.set_xy(20.5, y_ban + 14.5)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_text_color(75, 85, 99)
+    pdf.cell(116, 4.8, _pdf_safe(meta_line, max_len=80))
+
+    # Score pill on right
+    pdf.set_fill_color(*pill_bg)
+    pdf.set_draw_color(*accent_rgb)
+    pdf.rect(142, y_ban + 4.0, 48, 15, style="DF")
+    pdf.set_xy(142, y_ban + 5.2)
+    pdf.set_font("Helvetica", "B", 13.0)
+    pdf.set_text_color(*pill_fg)
+    pdf.cell(48, 6.5, f"{score} / 100", align="C")
+    pdf.set_xy(142, y_ban + 12.0)
+    pdf.set_font("Helvetica", "B", 7.6)
+    pdf.cell(48, 4.5, _pdf_safe(lvl_label), align="C")
+
+    # 2x3 Metric Cards Grid
+    gfonts_cnt = int(audit.get("external_google_fonts_count") or 0)
+    missing_hdrs = list(audit.get("missing_security_headers") or [])
+    present_hdrs = max(0, 6 - len(missing_hdrs))
+    trackers = list(audit.get("third_party_trackers_in_html") or [])
+    cmps = list(audit.get("consent_banner_detected") or [])
+    has_imp = bool(audit.get("has_impressum_link"))
+    has_priv = bool(audit.get("has_privacy_policy_link"))
+    xmlrpc = bool(audit.get("wordpress_xmlrpc_exposed"))
+
+    yes_s = "Yes" if is_en else "Ja"
+    no_s = "No" if is_en else "Nein"
+    cards = [
+        (
+            "EXTERNAL GOOGLE FONTS" if is_en else "EXTERNE GOOGLE FONTS",
+            (f"{gfonts_cnt} ref(s) - US IP leak" if is_en else f"{gfonts_cnt} Referenz(en) - US-IP-Abfluss")
+            if gfonts_cnt
+            else ("0 detected (Clean)" if is_en else "0 erkannt (Sauber)"),
+            gfonts_cnt == 0,
+        ),
+        (
+            "HTTP SECURITY HEADERS" if is_en else "HTTP-SICHERHEITSHEADER",
+            (f"{present_hdrs} / 6 active" if is_en else f"{present_hdrs} / 6 aktiv")
+            + (f" ({', '.join(missing_hdrs[:2])}{'...' if len(missing_hdrs) > 2 else ''})" if missing_hdrs else " (100%)"),
+            len(missing_hdrs) == 0,
+        ),
+        (
+            "THIRD-PARTY TRACKERS" if is_en else "DRITTANBIETER-TRACKER",
+            ", ".join(trackers[:3]) if trackers else ("0 detected (Clean)" if is_en else "0 erkannt (Sauber)"),
+            len(trackers) == 0,
+        ),
+        (
+            "CONSENT BANNER (CMP)" if is_en else "CONSENT-BANNER (CMP)",
+            ", ".join(cmps[:2]) if cmps else (
+                ("Not required (0 trackers)" if is_en else "Nicht erforderlich (0 Tracker)")
+                if not trackers
+                else ("None detected" if is_en else "Keines erkannt")
+            ),
+            bool(cmps) or not trackers,
+        ),
+        (
+            "LEGAL LINKS (UWG / revDSG)" if is_en else "PFLICHTLINKS (UWG / revDSG)",
+            (f"Imprint: {yes_s if has_imp else no_s}  ·  Privacy: {yes_s if has_priv else no_s}")
+            if is_en
+            else f"Impressum: {yes_s if has_imp else no_s}  ·  Datenschutz: {yes_s if has_priv else no_s}",
+            has_imp and has_priv,
+        ),
+        (
+            "TLS / WORDPRESS HARDENING" if is_en else "TLS / WORDPRESS-SCHUTZ",
+            (
+                f"HTTPS: {yes_s if audit.get('https_enforced') else no_s}  ·  xmlrpc: "
+                + ("EXPOSED" if xmlrpc else "OK")
+            ),
+            bool(audit.get("https_enforced")) and not xmlrpc,
+        ),
+    ]
+
+    y_grid = 59.0
+    cw, ch, gap_x, gap_y = 88.0, 17.5, 4.0, 3.5
+    for idx, (label, val, is_ok) in enumerate(cards):
+        col = idx % 2
+        row = idx // 2
+        x = 15.0 + col * (cw + gap_x)
+        y = y_grid + row * (ch + gap_y)
+        pdf.set_fill_color(249, 250, 251)
+        pdf.set_draw_color(229, 231, 235)
+        pdf.rect(x, y, cw, ch, style="DF")
+        pdf.set_fill_color(6, 95, 70) if is_ok else pdf.set_fill_color(185, 28, 28)
+        pdf.rect(x, y, 1.5, ch, style="F")
+
+        pdf.set_xy(x + 4.0, y + 2.5)
+        pdf.set_font("Helvetica", "B", 7.4)
+        pdf.set_text_color(107, 114, 128)
+        pdf.cell(cw - 6, 4.0, _pdf_safe(label, max_len=48))
+        pdf.set_xy(x + 4.0, y + 7.4)
+        pdf.set_font("Helvetica", "B" if not is_ok else "", 8.8)
+        pdf.set_text_color(17, 24, 39) if is_ok else pdf.set_text_color(153, 27, 27)
+        pdf.multi_cell(cw - 6.5, 4.3, _pdf_safe(val, max_len=78), align="L")
+
+    # Findings Section
+    y_find = 123.0
+    pdf.set_xy(15, y_find)
+    pdf.set_font("Helvetica", "B", 11.0)
+    pdf.set_text_color(17, 24, 39)
+    pdf.cell(180, 6.0, _pdf_safe("Technical Findings" if is_en else "Konkrete technische Befunde"))
+
+    issues_raw = list(audit.get("issues_summary") or [])
+    y_cur = y_find + 8.0
+    if not issues_raw:
+        pdf.set_fill_color(236, 253, 245)
+        pdf.set_draw_color(167, 243, 208)
+        pdf.rect(15, y_cur, 180, 16, style="DF")
+        pdf.set_xy(19, y_cur + 4.2)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.set_text_color(6, 95, 70)
+        ok_msg = (
+            "No critical revDSG, font-leak, or HTTP security header issues detected."
+            if is_en
+            else "Keine kritischen CH-revDSG-, Google-Fonts- oder HTTP-Header-Mängel erkannt."
+        )
+        pdf.cell(172, 5.5, _pdf_safe(ok_msg))
+        pdf.set_xy(19, y_cur + 9.5)
+        pdf.set_font("Helvetica", "", 8.4)
+        pdf.set_text_color(55, 65, 81)
+        ok_sub = (
+            "All checked baseline technical privacy and security criteria passed cleanly."
+            if is_en
+            else "Alle geprüften technischen Basisanforderungen sind sauber erfüllt (0/100 Risiko)."
+        )
+        pdf.cell(172, 4.5, _pdf_safe(ok_sub))
+    else:
+        pdf.set_font("Helvetica", "", 8.9)
+        pdf.set_text_color(31, 41, 55)
+        for i, raw_issue in enumerate(issues_raw[:6], start=1):
+            if y_cur > 184:
+                break
+            line_txt = raw_issue if is_en else _localize_issue_de(raw_issue)
+            pdf.set_xy(15, y_cur)
+            pdf.set_font("Helvetica", "B", 8.9)
+            pdf.set_text_color(185, 28, 28)
+            pdf.cell(7, 4.8, f"{i}.")
+            pdf.set_font("Helvetica", "", 8.9)
+            pdf.set_text_color(31, 41, 55)
+            pdf.multi_cell(173, 4.8, _pdf_safe(line_txt, max_len=165), align="L")
+            y_cur = pdf.get_y() + 1.4
+
+        # Show sample external Google Font URLs if present and space allows
+        gfont_sample = list(audit.get("external_google_fonts_sample") or [])
+        if gfont_sample and y_cur < 194:
+            pdf.set_xy(15, y_cur + 1.5)
+            pdf.set_font("Helvetica", "B", 8.0)
+            pdf.set_text_color(107, 114, 128)
+            pdf.cell(180, 4.2, _pdf_safe("Detected external Google Fonts sample:" if is_en else "Nachgewiesene externe Google-Fonts-Referenz:"))
+            y_cur = pdf.get_y() + 4.4
+            pdf.set_font("Courier", "", 7.5)
+            pdf.set_text_color(75, 85, 99)
+            for sample_u in gfont_sample[:2]:
+                if y_cur > 202:
+                    break
+                pdf.set_xy(17, y_cur)
+                pdf.cell(176, 4.0, _pdf_safe(sample_u, max_len=105))
+                y_cur += 4.0
+
+    # Remediation Pricing & CTA Box (fixed position at bottom third)
+    y_cta = 211.0
+    pdf.set_draw_color(229, 231, 235)
+    pdf.line(15, y_cta - 3.5, 195, y_cta - 3.5)
+
+    pdf.set_xy(15, y_cta)
+    pdf.set_font("Helvetica", "B", 10.5)
+    pdf.set_text_color(17, 24, 39)
+    cta_title = (
+        "Recommended Remediation - Fixed Swiss Pricing (CHF)"
+        if is_en
+        else "Empfohlene Behebung - Transparente Fixpreise in CHF"
+    )
+    pdf.cell(180, 5.5, _pdf_safe(cta_title))
+
+    # Option A card
+    y_box = y_cta + 7.5
+    pdf.set_fill_color(249, 250, 251)
+    pdf.set_draw_color(209, 213, 219)
+    pdf.rect(15, y_box, 88, 36, style="DF")
+    pdf.set_xy(19, y_box + 3.0)
+    pdf.set_font("Helvetica", "B", 8.8)
+    pdf.set_text_color(17, 24, 39)
+    pdf.cell(80, 4.5, _pdf_safe("Option A · Zero-Access Kit — CHF 220.-" if is_en else "Option A · Technik-Paket — CHF 220.-"))
+    pdf.set_xy(19, y_box + 8.5)
+    pdf.set_font("Helvetica", "", 8.0)
+    pdf.set_text_color(75, 85, 99)
+    opt_a = (
+        "No admin passwords needed. Ready .zip with local .woff2 fonts, local-fonts.css, Apache/nginx 6/6 security headers, guide & free rescan."
+        if is_en
+        else "Keine Admin-Passwörter nötig. Fertiges .zip mit lokalen .woff2-Schriften, local-fonts.css, Apache/nginx 6/6-Headern, Anleitung & Gratis-Nachcheck."
+    )
+    pdf.multi_cell(80, 4.2, _pdf_safe(opt_a, max_len=190), align="L")
+
+    # Option B featured card
+    pdf.set_fill_color(255, 255, 255)
+    pdf.set_draw_color(17, 24, 39)
+    pdf.set_line_width(0.6)
+    pdf.rect(107, y_box, 88, 36, style="DF")
+    pdf.set_line_width(0.35)
+    pdf.set_xy(111, y_box + 3.0)
+    pdf.set_font("Helvetica", "B", 8.8)
+    pdf.set_text_color(200, 30, 30)
+    pdf.cell(80, 4.5, _pdf_safe("Option B · Turnkey Fix — CHF 350.-" if is_en else "Option B · Komplett-Einbau — CHF 350.-"))
+    pdf.set_xy(111, y_box + 8.5)
+    pdf.set_font("Helvetica", "", 8.0)
+    pdf.set_text_color(55, 65, 81)
+    opt_b = (
+        "Full backup, complete font/tracker cleanup, 6/6 headers & WordPress hardening. Payment via Swiss QR-Invoice strictly after verified green rescan."
+        if is_en
+        else "Vollbackup, komplette Font-/Tracker-Bereinigung, 6/6 Header & WordPress-Schutz. Zahlung per Schweizer QR-Rechnung erst nach grünem Nachcheck."
+    )
+    pdf.multi_cell(80, 4.2, _pdf_safe(opt_b, max_len=190), align="L")
+
+    # Direct Contact Strip
+    pdf.set_fill_color(17, 24, 39)
+    pdf.rect(15, y_box + 39.5, 180, 9.0, style="F")
+    pdf.set_xy(19, y_box + 41.7)
+    pdf.set_font("Helvetica", "B", 8.4)
+    pdf.set_text_color(255, 255, 255)
+    contact_strip = (
+        "Direct Contact & Agency White-Label (from CHF 140.-): kontakt@pruefwerk.ch  |  https://pruefwerk.ch"
+        if is_en
+        else "Direktkontakt & Agentur-White-Label (ab CHF 140.-): kontakt@pruefwerk.ch  |  https://pruefwerk.ch"
+    )
+    pdf.cell(172, 4.6, _pdf_safe(contact_strip), align="C")
+
+    # Footer & legal notice
+    pdf.set_xy(15, 273.5)
+    pdf.set_font("Helvetica", "B", 7.6)
+    pdf.set_text_color(75, 85, 99)
+    pdf.cell(180, 4.0, _pdf_safe("Prüfwerk - Denys Lebediev · Dipl. Bau-/HLK-Ingenieur & Python/Security-Spezialist · 8706 Meilen (ZH) · lebediev.ch"), align="C")
+    pdf.set_xy(15, 278.0)
+    pdf.set_font("Helvetica", "", 7.1)
+    pdf.set_text_color(107, 114, 128)
+    disclaimer = (
+        "Passive, non-invasive technical audit without modifying the target system. Does not constitute legal counsel, but provides verifiable technical facts under Swiss revDSG."
+        if is_en
+        else "Passiver, nicht-invasiver Technik-Check ohne Eingriff in das Zielsystem. Ersetzt keine anwaltliche Rechtsberatung, liefert jedoch überprüfbare technische Fakten gemäss CH-revDSG."
+    )
+    pdf.multi_cell(180, 3.6, _pdf_safe(disclaimer, max_len=240), align="C")
+
+    return bytes(pdf.output())
 
 
 @app.get("/v1/gdpr-audit/scan", dependencies=[Depends(verify_rapidapi_secret)], tags=["GDPR / revDSG Security Auditor"])
 async def gdpr_audit_scan(
     url: str = Query(..., description="Public website URL to audit (e.g. https://example.ch)"),
     check_wp_xmlrpc: bool = Query(True, description="Probe WordPress /xmlrpc.php if WordPress is detected"),
+    fresh: bool = Query(False, description="Bypass 5-minute in-memory scan cache"),
 ):
-    return await asyncio.to_thread(_gdpr_audit_sync, url, check_wp_xmlrpc)
+    return await asyncio.to_thread(_gdpr_audit_sync, url, check_wp_xmlrpc, fresh)
+
+
+@app.get("/v1/gdpr-audit/report.pdf", dependencies=[Depends(verify_rapidapi_secret)], tags=["GDPR / revDSG Security Auditor"])
+async def gdpr_audit_report_pdf(
+    url: str = Query(..., description="Public website URL to generate a 1-page Swiss Prüfwerk PDF report for"),
+    lang: str = Query("de", pattern="^(de|en)$", description="Report language: 'de' (Swiss German, 0 ß) or 'en'"),
+    check_wp_xmlrpc: bool = Query(True, description="Probe WordPress /xmlrpc.php if WordPress is detected"),
+    fresh: bool = Query(False, description="Bypass 5-minute scan cache"),
+):
+    audit = await asyncio.to_thread(_gdpr_audit_sync, url, check_wp_xmlrpc, fresh)
+    pdf_bytes = await asyncio.to_thread(_build_pruefwerk_pdf, audit, lang)
+    parsed = urllib.parse.urlparse(str(audit.get("final_url") or url))
+    safe_host = re.sub(r"[^a-zA-Z0-9.-]", "_", (parsed.hostname or "website").lower())[:60].strip("._") or "website"
+    fname = f"Pruefwerk_revDSG_Report_{safe_host}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1158,7 +1590,7 @@ async def _handle_mcp_message(msg: dict) -> Optional[dict]:
             "result": {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.3.1"},
+                "serverInfo": {"name": "swiss-data-tools-mcp", "version": "1.3.2"},
             },
         }
     if method in ("notifications/initialized", "notifications/cancelled"):
@@ -1230,7 +1662,7 @@ async def mcp_discovery_card():
     return {
         "name": "io.github.Levjul/swiss-data-tools-mcp",
         "title": "Swiss & EU Public Data & Compliance MCP Server",
-        "version": "1.3.1",
+        "version": "1.3.2",
         "transport": "streamable-http",
         "protocolVersions": ["2025-03-26", "2024-11-05"],
         "endpoint": f"{PUBLIC_BASE_URL}/mcp",
@@ -1250,7 +1682,7 @@ async def health():
     return {
         "status": "ok",
         "service": "swiss-data-tools-api",
-        "version": "1.3.1",
+        "version": "1.3.2",
         "engines": 6,
         "webmcp": "chrome-159-outputSchema",
         "remote_mcp": f"{PUBLIC_BASE_URL}/mcp",
